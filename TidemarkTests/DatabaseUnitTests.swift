@@ -345,9 +345,13 @@ struct DatabaseUnitTests {
         #expect(backfill.batch.contains("LIMIT $5") && backfill.batchSize == 10_000)
         #expect(Schema.statements(in: backfill.batch).count == 1 && Schema.statements(in: backfill.resume).count == 1)
         #expect(Schema.migrations.allSatisfy { $0.version == 5 || $0.backfill == nil })
+        let v6 = try #require(Schema.migrations.first { $0.version == 6 })
+        #expect(Schema.statements(in: v6.sql) == ["ALTER TABLE apps ADD COLUMN IF NOT EXISTS history_import_pending boolean NOT NULL DEFAULT false"])
+        #expect(v6.requiresVersion == 1 && v6.concurrentSteps.isEmpty, "older builds still write: their apps default to imported")
         // Shipped migrations never change.
         #expect(Schema.migrations.map(\.name) == ["initial", "write path and egress details", "active requests and brin autosummarize",
-                                                  "request details, dns answers and proxy errors", "host sources per app"])
+                                                  "request details, dns answers and proxy errors", "host sources per app",
+                                                  "history import of a newly monitored app"])
     }
 
     @Test func indexStepsFollowTheCatalog() {

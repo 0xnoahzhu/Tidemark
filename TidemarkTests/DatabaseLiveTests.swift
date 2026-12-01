@@ -37,7 +37,7 @@ struct DatabaseLiveTests {
                 let read = PostgresRowReader(row)
                 return "\(try read("version", as: Int.self)):\(try read("requires_version", as: Int?.self).map(String.init) ?? "-")"
             }
-            #expect(requires == ["1:-", "2:1", "3:1", "4:1", "5:1"])
+            #expect(requires == ["1:-", "2:1", "3:1", "4:1", "5:1", "6:1"])
 
             // Every index step is in effect.
             let built = try await indexes(db)
@@ -1142,7 +1142,7 @@ struct DatabaseLiveTests {
                        CASE WHEN i % 3 = 0 THEN NULL ELSE \(cursor.id)::uuid END, \(Fixture.now), \(Fixture.now), i
                 FROM generate_series(1, 24000) AS i
                 """)
-            #expect(try await db.migrate() == 5)
+            #expect(try await db.migrate() == Schema.latestVersion)
             func count(_ sql: String) async throws -> Int {
                 try await db.rows(PostgresQuery(unsafeSQL: sql)).first.map { try PostgresRowReader($0)("n", as: Int.self) } ?? -1
             }
@@ -1162,7 +1162,7 @@ struct DatabaseLiveTests {
 
             // Run again, its record lost: nothing changes.
             try await db.execute("DELETE FROM schema_migrations WHERE version = 5")
-            #expect(try await db.migrate() == 5)
+            #expect(try await db.migrate() == Schema.latestVersion)
             #expect(try await count(copies) == 16_003)
             #expect(try await count(all) == 16_003)
 
@@ -1170,10 +1170,10 @@ struct DatabaseLiveTests {
             try await db.execute("DELETE FROM schema_migrations WHERE version = 5")
             try await db.execute("DELETE FROM app_host_sources WHERE value > 'svc5'")
             #expect(try await count(all) < 16_003)
-            #expect(try await db.migrate() == 5)
+            #expect(try await db.migrate() == Schema.latestVersion)
             #expect(try await count(copies) == 16_003)
             #expect(try await count(all) == 16_003)
-            #expect(try await db.migrate() == 5)
+            #expect(try await db.migrate() == Schema.latestVersion)
         }
     }
 
@@ -1195,7 +1195,7 @@ struct DatabaseLiveTests {
             // Before the upgrade the mini's older build recorded node for Cursor at two addresses.
             try await Self.olderBuildTouchHostSource(db, node("api.github.com", cursor.id, at: -7_200, requests: 5))
             try await Self.olderBuildTouchHostSource(db, node("registry.npmjs.org", cursor.id, at: -7_200, requests: 4))
-            #expect(try await db.migrate() == 5)
+            #expect(try await db.migrate() == Schema.latestVersion)
 
             // The mini runs its older build on: node reaches one address for Cursor again, the other for Raycast, and a
             // new one for Cursor.
@@ -1248,7 +1248,7 @@ struct DatabaseLiveTests {
             try await Self.olderBuildTouchHostSource(db, Fixture.source(.domain, "github.com", device: new.id, app: cursor.id, path: git, title: "git",
                                                                         at: -3_600, requests: 3))
             try await Self.olderBuildTouchHostSource(db, Fixture.source(.domain, "example.org", device: old.id, app: raycast.id, at: -100))
-            #expect(try await db.migrate() == 5)
+            #expect(try await db.migrate() == Schema.latestVersion)
             // Rows counted for the apps' own requests under both IDs.
             func at(_ seconds: TimeInterval) -> Date { Fixture.now.addingTimeInterval(seconds) }
             try await db.execute("""
@@ -1307,7 +1307,7 @@ struct DatabaseLiveTests {
             // Before the upgrade: what becomes a copy.
             try await Self.olderBuildTouchHostSource(db, curl("stale.example", old.id, at: -7_200, requests: 7))
             try await Self.olderBuildTouchHostSource(db, curl("inverse.example", new.id, at: -7_200, requests: 2))
-            #expect(try await db.migrate() == 5)
+            #expect(try await db.migrate() == Schema.latestVersion)
             // After it, an older build writes under either ID: rows of no app's own, copies outgrown.
             for touch in [
                 curl("lost.example", old.id, at: -600, requests: 3),
@@ -1371,6 +1371,41 @@ struct DatabaseLiveTests {
             let updated = GeoInfo(countryCode: "US", asn: 15169, organization: "Google")
             try await db.saveIPInfo("8.8.8.8", geo: updated)
             #expect(try await db.ipInfo("8.8.8.8") == updated)
+        }
+    }
+
+    /// A newly monitored app is saved as importing its history; the backfill reports its progress, ending at 1, and
+    /// finishing the import tells every Mac. An app an older build inserts (without the column) counts as imported.
+    @Test func historyImportIsSharedThroughTheAppsTable() async throws {
+        try await withTestDatabase { db in
+            let device = Fixture.device("MacBook Pro")
+            try await db.upsertDevice(device)
+            let path = "/Applications/Imaginary Tool.app"
+            let rows = (1...3).map { id -> RequestRecord in
+                var row = Fixture.request(device: device.id, id: Int64(id), host: "api\(id).example.com")
+                row.processPath = path + "/Contents/MacOS/Tool"
+                return row
+            }
+            try await db.upsertRequests(rows)
+
+            var app = Fixture.app("Imaginary Tool", path: path)
+            app.importingHistory = true
+            try await db.insertApp(app)
+            #expect(try await db.apps().first { $0.id == app.id }?.importingHistory == true)
+
+            let reported = Mutex<[Double]>([])
+            #expect(try await db.backfill(appID: app.id, bundlePath: path) { value in reported.withLock { $0.append(value) } } == 3)
+            let values = reported.withLock { $0 }
+            #expect(values.last == 1 && values == values.sorted() && values.allSatisfy { (0...1).contains($0) })
+            #expect(try await db.appHosts(app.id, scope: .all).count == 3)
+
+            try await db.finishHistoryImport(app.id)
+            #expect(try await db.apps().first { $0.id == app.id }?.importingHistory == false)
+
+            try await db.execute("""
+                INSERT INTO apps (id, name, path, tile_letter, tile_hue, created_at) VALUES (\(UUID()), 'Old', '/Applications/Old.app', 'O', 1, now())
+                """)
+            #expect(try await db.apps().first { $0.name == "Old" }?.importingHistory == false)
         }
     }
 

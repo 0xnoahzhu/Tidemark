@@ -19,6 +19,8 @@ extension CaptureEngine: CaptureActions {
 
     // MARK: Apps
 
+    /// Saves the app and starts monitoring it at once. With `backfill`, its past requests are attributed to it and its
+    /// inventory rebuilt in the background (`startHistoryImport`); until that finishes, its first contacts wait.
     func monitorApp(path: String, includeChildren: Bool, alertOnDomain: Bool, alertOnIP: Bool, backfill: Bool) async throws -> MonitoredApp {
         let bundlePath = Self.normalizedBundlePath(path)
         if var existing = model.catalog.apps.first(where: { $0.path == bundlePath }) {
@@ -33,14 +35,17 @@ extension CaptureEngine: CaptureActions {
             id: UUID(), name: identity.name, path: bundlePath, bundleID: identity.bundleID,
             tileLetter: identity.letter, tileHue: CaptureDeviceInfo.tileHue(for: identity.bundleID ?? bundlePath),
             includeChildren: includeChildren, alertRule: alertOnDomain ? .anyHost : .off, alertNewIP: alertOnIP,
-            archivedAt: nil, createdAt: .now
+            archivedAt: nil, createdAt: .now, importingHistory: backfill
         )
         try await database.insertApp(app)
         model.catalog.apps.append(app)
         catalogGeneration += 1
-        // Its inventory (rebuilt by the backfill, which may take minutes on a large table) loads below; until
-        // then its requests are not judged new.
-        await pipeline.awaitInventory(for: app.id, until: .now.addingTimeInterval(backfill ? 900 : 120))
+        // Until its inventory is loaded its requests are not judged new: after the history import, or right away.
+        if backfill {
+            await pipeline.awaitInventory(for: app.id, loadingAfter: .distantFuture, until: .now.addingTimeInterval(localImportGate))
+        } else {
+            await pipeline.awaitInventory(for: app.id, until: .now.addingTimeInterval(120))
+        }
         await pushApps()
 
         let installed = FileManager.default.fileExists(atPath: bundlePath)
@@ -48,19 +53,15 @@ extension CaptureEngine: CaptureActions {
             model.catalog.installs[app.id, default: [:]][thisDeviceID] = installed
         }
         if backfill {
+            startHistoryImport(app)
+        } else {
             do {
-                let rows = try await database.backfill(appID: app.id, bundlePath: bundlePath)
-                Self.log.info("Backfilled \(rows) requests for \(app.name, privacy: .public)")
+                try await pipeline.loadKnownHosts()
             } catch {
-                Self.log.error("Backfill failed: \(error.localizedDescription, privacy: .public)")
+                Self.log.error("Loading the new app's inventory failed: \(error.localizedDescription, privacy: .public)")
             }
         }
-        do {
-            try await pipeline.loadKnownHosts()
-        } catch {
-            Self.log.error("Loading the new app's inventory failed: \(error.localizedDescription, privacy: .public)")
-        }
-        await refreshCatalog()
+        await refreshStats()
         return app
     }
 
@@ -95,6 +96,7 @@ extension CaptureEngine: CaptureActions {
     /// database and written again without the link.
     func deleteApp(_ id: AppID) async throws {
         try await database.deleteApp(id)
+        cancelHistoryImport(id)
         model.catalog.apps.removeAll { $0.id == id }
         catalogGeneration += 1
         model.catalog.stats[id] = nil

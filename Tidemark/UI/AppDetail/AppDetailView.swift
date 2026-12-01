@@ -39,13 +39,15 @@ struct AppDetailView: View {
 
         VStack(spacing: 0) {
             if absent { AppDetailAbsentBanner(app: app) }
+            if app.importingHistory { AppDetailImportBanner(app: app) }
             // A new strip for every app, so its Monitoring switch doesn't slide from one app's state to the next's.
             AppDetailStatsStrip(app: app, absent: absent, counters: counters, perform: perform)
                 .id(app.id)
             AppDetailInstallsRow(app: app)
                 .id(app.id)
+            // Loaded again once the history import is done: the domains, IPs and processes it rebuilt.
             AppDetailTabContent(app: app, absent: absent, counters: counters, cache: cache)
-                .id(app.id)
+                .id(AppDetailContentID(app: app.id, importing: app.importingHistory))
         }
         .background(Theme.bg)
         .pageToolbar(app.name, subtitle: app.path, monospacedSubtitle: true) {
@@ -218,6 +220,41 @@ private struct AppDetailAbsentBanner: View {
         .background(Color(oklch: 0.8, 0.14, 75, alpha: 0.16))
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5) }
     }
+}
+
+/// While the app's past requests are imported: a spinner, how far this Mac's import is (none when another Mac runs it)
+/// and what waits for it.
+private struct AppDetailImportBanner: View {
+    @Environment(AppModel.self) private var model
+    var app: MonitoredApp
+
+    var body: some View {
+        let progress = model.catalog.importProgress[app.id]
+        HStack(spacing: 10.px) {
+            ProgressView().controlSize(.mini)
+            Text(progress.map { trf("Importing past requests… %@", "AppDetail", $0.formatted(.percent.precision(.fractionLength(0)))) }
+                 ?? tr("Importing past requests on another Mac…", "AppDetail"))
+                .fontWeight(.semibold)
+                .layoutPriority(1)
+                .contentTransition(.numericText())
+            Text(tr("New requests are recorded meanwhile; its domains, IPs and alerts follow once it is done.", "AppDetail"))
+                .foregroundStyle(Theme.ink2)
+            Spacer(minLength: 0)
+        }
+        .font(.design(12))
+        .lineLimit(1)
+        .padding(.horizontal, 20.px)
+        .padding(.vertical, 9.px)
+        .background(Theme.accent.opacity(0.1))
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5) }
+        .animation(.smooth(duration: 0.3), value: progress)
+    }
+}
+
+/// The app page's tab content is made again when the app's history import finishes.
+private struct AppDetailContentID: Hashable {
+    var app: AppID
+    var importing: Bool
 }
 
 /// The Mac an app's page is scoped to.

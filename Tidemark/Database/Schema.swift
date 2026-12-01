@@ -92,7 +92,16 @@ enum Schema {
         Migration(version: 3, name: "active requests and brin autosummarize", sql: "", concurrentSteps: v3Indexes, requiresVersion: 1),
         Migration(version: 4, name: "request details, dns answers and proxy errors", sql: v4, concurrentSteps: v4Indexes, requiresVersion: 1),
         Migration(version: 5, name: "host sources per app", sql: v5, backfill: v5Backfill, requiresVersion: 1),
+        Migration(version: 6, name: "history import of a newly monitored app", sql: v6, requiresVersion: 1),
     ]
+
+    /// v6 — `apps.history_import_pending`: a newly monitored app's past requests are still being attributed to it and its
+    /// inventory rebuilt, in the background on the Mac that added it. Until it turns false no Mac detects the app's first
+    /// contacts, which its history would make look new. Older builds insert apps without it (false: they import before
+    /// the app is saved anyway), so they keep writing (`requiresVersion` 1).
+    private static let v6 = """
+    ALTER TABLE apps ADD COLUMN IF NOT EXISTS history_import_pending boolean NOT NULL DEFAULT false;
+    """
 
     /// v5 — `app_host_sources`, the processes that reached a domain or IP per app: `host_sources` has no app in its
     /// key, so an executable two monitored apps both ran to one address (`node`, `curl`, `git`) has one row per Mac,

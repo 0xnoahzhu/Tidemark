@@ -42,6 +42,11 @@ final class Preferences {
     var glass: Double { didSet { set(glass, "general.glass") } }
     var openAtLogin: Bool { didSet { set(openAtLogin, "general.openAtLogin") } }
 
+    /// Apps whose history import this Mac started and has not finished: a relaunch resumes them.
+    var pendingHistoryImports: [AppID] {
+        didSet { set(pendingHistoryImports.map(\.uuidString), "capture.pendingHistoryImports") }
+    }
+
     // MARK: Site probe
     var probeIsolated: Bool { didSet { set(probeIsolated, "probe.isolated") } }
     var probeTail: Bool { didSet { set(probeTail, "probe.tail") } }
@@ -67,6 +72,7 @@ final class Preferences {
         appearance = defaults.string(forKey: "general.appearance").flatMap(Appearance.init(rawValue:)) ?? .system
         glass = defaults.object(forKey: "general.glass") as? Double ?? 40
         openAtLogin = defaults.object(forKey: "general.openAtLogin") as? Bool ?? true
+        pendingHistoryImports = (defaults.stringArray(forKey: "capture.pendingHistoryImports") ?? []).compactMap(UUID.init(uuidString:))
 
         probeIsolated = defaults.object(forKey: "probe.isolated") as? Bool ?? true
         probeTail = defaults.object(forKey: "probe.tail") as? Bool ?? true

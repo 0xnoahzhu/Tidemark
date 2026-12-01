@@ -21,16 +21,6 @@
         }
       }
     },
-    "Backfilling %@ past requests…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在回填 %@ 条历史请求…"
-          }
-        }
-      }
-    },
     "Cancel" : {
       "localizations" : {
         "zh-Hans" : {

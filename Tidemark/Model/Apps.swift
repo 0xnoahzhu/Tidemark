@@ -28,6 +28,9 @@ struct MonitoredApp: Identifiable, Hashable, Codable, Sendable {
     var archivedAt: Date?
     /// "Monitoring since".
     var createdAt: Date
+    /// Its past requests are still being attributed to it and its inventory rebuilt (`apps.history_import_pending`):
+    /// until then no Mac detects its first contacts, as every host would look new.
+    var importingHistory = false
 
     var isArchived: Bool { archivedAt != nil }
 
@@ -59,4 +62,25 @@ struct AppCandidate: Identifiable, Hashable, Sendable {
     var bundleID: String?
     /// Requests already in the database that would be backfilled.
     var pastRequests: Int64
+}
+
+extension MonitoredApp {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, path, bundleID, tileLetter, tileHue, includeChildren, alertRule, alertNewIP, archivedAt, createdAt
+        case importingHistory
+    }
+
+    /// Decodes snapshots saved before `importingHistory` existed as imported.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(AppID.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
+            path: try c.decode(String.self, forKey: .path), bundleID: try c.decodeIfPresent(String.self, forKey: .bundleID),
+            tileLetter: try c.decode(String.self, forKey: .tileLetter), tileHue: try c.decode(Double.self, forKey: .tileHue),
+            includeChildren: try c.decode(Bool.self, forKey: .includeChildren), alertRule: try c.decode(AlertRule.self, forKey: .alertRule),
+            alertNewIP: try c.decode(Bool.self, forKey: .alertNewIP), archivedAt: try c.decodeIfPresent(Date.self, forKey: .archivedAt),
+            createdAt: try c.decode(Date.self, forKey: .createdAt),
+            importingHistory: try c.decodeIfPresent(Bool.self, forKey: .importingHistory) ?? false
+        )
+    }
 }

@@ -507,6 +507,26 @@
         }
       }
     },
+    "Importing past requests on another Mac…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一台 Mac 正在导入过去的请求…"
+          }
+        }
+      }
+    },
+    "Importing past requests… %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在导入过去的请求… %@"
+          }
+        }
+      }
+    },
     "Installed on" : {
       "localizations" : {
         "zh-Hans" : {
@@ -623,6 +643,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 及其启动的进程的新域名和 IP 会重新进入清单并提醒。"
+          }
+        }
+      }
+    },
+    "New requests are recorded meanwhile; its domains, IPs and alerts follow once it is done." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "期间新请求照常记录；导入完成后会显示域名、IP 并开始提醒。"
           }
         }
       }

@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// "Monitor an App": pick a running app (or any `.app` bundle) and start collecting everything it and its
-/// child processes send, backfilled from the requests already in the database.
+/// child processes send. The requests already in the database are imported in the background after the sheet closes.
 struct AddAppSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(Localizer.self) private var localizer
@@ -161,10 +161,7 @@ struct AddAppSheet: View {
         }
     }
 
-    private var progressText: String {
-        guard let selected, selected.pastRequests > 0 else { return tr("Starting…", "Sheets") }
-        return trf("Backfilling %@ past requests…", "Sheets", Fmt.count(selected.pastRequests))
-    }
+    private var progressText: String { tr("Starting…", "Sheets") }
 
     private var selected: AppCandidate? {
         candidates.first { $0.path == selection }

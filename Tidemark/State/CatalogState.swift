@@ -13,6 +13,8 @@ final class CatalogState {
     var installs: [AppID: [DeviceID: Bool]] = [:]
     /// Apps whose monitoring is paused for this session ("Stop monitoring").
     var paused: Set<AppID> = []
+    /// Share done (0…1) of each history import this Mac runs (`MonitoredApp.importingHistory`).
+    var importProgress: [AppID: Double] = [:]
 
     var active: [MonitoredApp] { apps.filter { !$0.isArchived }.sorted { $0.createdAt < $1.createdAt } }
     var archived: [MonitoredApp] { apps.filter(\.isArchived).sorted { $0.name < $1.name } }

@@ -424,7 +424,35 @@ actor CaptureFakeDatabase: TidemarkDatabase {
     func installs() async throws -> [AppID: [DeviceID: Bool]] { [:] }
     func appStats(_ id: AppID, scope: DeviceScope) async throws -> AppStats { AppStats() }
     func countRequests(inBundle bundlePath: String) async throws -> Int64 { 0 }
-    func backfill(appID: AppID, bundlePath: String) async throws -> Int64 { 0 }
+    /// Each backfill (its app), whether it waits for `setHoldingBackfills(false)`, and how many fail first.
+    var backfills: [AppID] = []
+    var holdingBackfills = false
+    var failingBackfills = 0
+    private var backfillWaiters: [CheckedContinuation<Void, Never>] = []
+    func setHoldingBackfills(_ on: Bool) {
+        holdingBackfills = on
+        if !on {
+            for waiter in backfillWaiters { waiter.resume() }
+            backfillWaiters = []
+        }
+    }
+    func setFailingBackfills(_ count: Int) { failingBackfills = count }
+    func backfill(appID: AppID, bundlePath: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Int64 {
+        try check()
+        backfills.append(appID)
+        if failingBackfills > 0 {
+            failingBackfills -= 1
+            throw DatabaseError.unreachable("backfill failed by the test")
+        }
+        progress(0.5)
+        while holdingBackfills { await withCheckedContinuation { backfillWaiters.append($0) } }
+        progress(1)
+        return 0
+    }
+    func finishHistoryImport(_ id: AppID) async throws {
+        try check()
+        if let index = appList.firstIndex(where: { $0.id == id }) { appList[index].importingHistory = false }
+    }
 
     func upsertRequests(_ rows: [RequestRecord]) async throws -> [RequestKey: Int64] {
         try await upsertRequestsCountingInserts(rows).ids

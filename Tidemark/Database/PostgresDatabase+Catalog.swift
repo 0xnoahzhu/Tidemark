@@ -43,7 +43,8 @@ extension PostgresDatabase {
 
     func apps() async throws -> [MonitoredApp] {
         try await rows("""
-            SELECT id, name, path, bundle_id, tile_letter, tile_hue, include_children, alert_rule, alert_new_ip, archived_at, created_at
+            SELECT id, name, path, bundle_id, tile_letter, tile_hue, include_children, alert_rule, alert_new_ip, archived_at, created_at,
+                   history_import_pending
             FROM apps ORDER BY created_at, name
             """).map { row in
             let read = PostgresRowReader(row)
@@ -58,17 +59,32 @@ extension PostgresDatabase {
                 alertRule: AlertRule(rawValue: try read("alert_rule", as: String.self)) ?? .anyHost,
                 alertNewIP: try read("alert_new_ip"),
                 archivedAt: try read("archived_at"),
-                createdAt: try read("created_at")
+                createdAt: try read("created_at"),
+                importingHistory: try read("history_import_pending")
             )
         }
     }
 
+    /// `history_import_pending` is written only when true: otherwise its default applies, as it does for older builds.
     func insertApp(_ app: MonitoredApp) async throws {
-        try await execute("""
-            INSERT INTO apps (id, name, path, bundle_id, tile_letter, tile_hue, include_children, alert_rule, alert_new_ip, archived_at, created_at, updated_at)
-            VALUES (\(app.id), \(app.name), \(app.path), \(app.bundleID), \(app.tileLetter), \(app.tileHue)::real, \(app.includeChildren),
-                    \(app.alertRule.rawValue), \(app.alertNewIP), \(app.archivedAt), \(app.createdAt), now())
-            """)
+        if app.importingHistory {
+            try await execute("""
+                INSERT INTO apps (id, name, path, bundle_id, tile_letter, tile_hue, include_children, alert_rule, alert_new_ip, archived_at, created_at,
+                                  history_import_pending, updated_at)
+                VALUES (\(app.id), \(app.name), \(app.path), \(app.bundleID), \(app.tileLetter), \(app.tileHue)::real, \(app.includeChildren),
+                        \(app.alertRule.rawValue), \(app.alertNewIP), \(app.archivedAt), \(app.createdAt), true, now())
+                """)
+        } else {
+            try await execute("""
+                INSERT INTO apps (id, name, path, bundle_id, tile_letter, tile_hue, include_children, alert_rule, alert_new_ip, archived_at, created_at, updated_at)
+                VALUES (\(app.id), \(app.name), \(app.path), \(app.bundleID), \(app.tileLetter), \(app.tileHue)::real, \(app.includeChildren),
+                        \(app.alertRule.rawValue), \(app.alertNewIP), \(app.archivedAt), \(app.createdAt), now())
+                """)
+        }
+    }
+
+    func finishHistoryImport(_ id: AppID) async throws {
+        try await execute("UPDATE apps SET history_import_pending = false, updated_at = now() WHERE id = \(id) AND history_import_pending")
     }
 
     func updateApp(_ app: MonitoredApp) async throws {
@@ -196,7 +212,9 @@ extension PostgresDatabase {
     /// own; then the inventory is read (no locks) and merged in chunks, each its own transaction. Capture
     /// writes the same process, source and inventory rows, so no step holds their locks for longer than
     /// its own statement. Running it again picks up where an interrupted run stopped.
-    func backfill(appID: AppID, bundlePath: String) async throws -> Int64 {
+    ///
+    /// `progress` gets the share done (0…1) after each window and step: attribution counts for 80 %.
+    func backfill(appID: AppID, bundlePath: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Int64 {
         let match = Self.bundleMatch(bundlePath)
         let classifier = siteClassifier
 
@@ -226,8 +244,10 @@ extension PostgresDatabase {
                         """, logger: Self.logger).collect().first.map { try PostgresRowReader($0)("n", as: Int64.self) } ?? 0
                 }
                 start = end
+                progress(0.8 * min(1, Double(start - low) / Double(high - low + 1)))
             }
         }
+        progress(0.8)
 
         try await execute("""
             UPDATE processes SET app_id = \(appID) WHERE app_id IS NULL AND path LIKE \(match.pattern)
@@ -236,6 +256,7 @@ extension PostgresDatabase {
             UPDATE host_sources SET app_id = \(appID)
             WHERE app_id IS NULL AND (bundle_path = ANY(\(match.paths)) OR source_path LIKE \(match.pattern))
             """, statementTimeout: Self.maintenanceTimeout)
+        progress(0.85)
 
         let hosts = try await withTransaction(statementTimeout: Self.maintenanceTimeout) { connection in
             var hosts: [AppHost] = []
@@ -260,6 +281,7 @@ extension PostgresDatabase {
             }
             return hosts
         }
+        progress(0.9)
 
         // Sorted like capture's inventory writes, so a chunk and a concurrent flush lock rows in one order.
         let sorted = hosts.sorted { AppHostKey($0) < AppHostKey($1) }
@@ -281,6 +303,7 @@ extension PostgresDatabase {
                 """)
             try await execute(statement, statementTimeout: Self.maintenanceTimeout)
         }
+        progress(1)
         return updated
     }
 

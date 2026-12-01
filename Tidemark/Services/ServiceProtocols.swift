@@ -144,8 +144,11 @@ protocol TidemarkDatabase: Sendable {
     func appStats(_ id: AppID, scope: DeviceScope) async throws -> AppStats
     /// Number of requests (any device) whose process lives in `bundlePath`, for the backfill preview.
     func countRequests(inBundle bundlePath: String) async throws -> Int64
-    /// Attributes past requests in `bundlePath` to `appID` and rebuilds its inventory. Returns rows touched.
-    func backfill(appID: AppID, bundlePath: String) async throws -> Int64
+    /// Attributes past requests in `bundlePath` to `appID` and rebuilds its inventory, reporting the share done (0…1).
+    /// Returns rows touched. Running it again resumes an interrupted run.
+    func backfill(appID: AppID, bundlePath: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Int64
+    /// Marks the app's history imported (`history_import_pending` false): every Mac then detects its first contacts.
+    func finishHistoryImport(_ id: AppID) async throws
 
     // Requests
     /// Upserts by `(device_id, surge_session, surge_id)`. Returns the row IDs.

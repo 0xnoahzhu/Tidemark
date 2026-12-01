@@ -222,7 +222,10 @@ struct ShellDemoDatabase: TidemarkDatabase {
     func installs() async throws -> [AppID: [DeviceID: Bool]] { try await base.installs() }
     func appStats(_ id: AppID, scope: DeviceScope) async throws -> AppStats { try await base.appStats(id, scope: scope) }
     func countRequests(inBundle bundlePath: String) async throws -> Int64 { try await base.countRequests(inBundle: bundlePath) }
-    func backfill(appID: AppID, bundlePath: String) async throws -> Int64 { try await base.backfill(appID: appID, bundlePath: bundlePath) }
+    func backfill(appID: AppID, bundlePath: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Int64 {
+        try await base.backfill(appID: appID, bundlePath: bundlePath, progress: progress)
+    }
+    func finishHistoryImport(_ id: AppID) async throws { try await base.finishHistoryImport(id) }
     func upsertRequests(_ rows: [RequestRecord]) async throws -> [RequestKey: Int64] { try await base.upsertRequests(rows) }
     func requestsWritten(after cursor: RequestWriteCursor, excluding: DeviceID?, limit: Int) async throws -> [RequestRecord] {
         try await base.requestsWritten(after: cursor, excluding: excluding, limit: limit)

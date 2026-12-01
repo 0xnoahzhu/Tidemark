@@ -1314,7 +1314,8 @@ struct RequestsStubDatabase: TidemarkDatabase {
     func installs() async throws -> [AppID: [DeviceID: Bool]] { [:] }
     func appStats(_ id: AppID, scope: DeviceScope) async throws -> AppStats { AppStats() }
     func countRequests(inBundle bundlePath: String) async throws -> Int64 { 0 }
-    func backfill(appID: AppID, bundlePath: String) async throws -> Int64 { 0 }
+    func backfill(appID: AppID, bundlePath: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Int64 { 0 }
+    func finishHistoryImport(_ id: AppID) async throws {}
     func upsertRequests(_ rows: [RequestRecord]) async throws -> [RequestKey: Int64] { [:] }
     func requestsWritten(after cursor: RequestWriteCursor, excluding: DeviceID?, limit: Int) async throws -> [RequestRecord] { [] }
     func requestWritePosition() async throws -> RequestWriteCursor { .start }

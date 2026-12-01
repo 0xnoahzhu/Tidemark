@@ -48,6 +48,14 @@ final class CaptureEngine {
     /// Apps another Mac added are evaluated against their inventory once that Mac's backfill has had this long
     /// (counted from the app's creation) to rebuild it.
     let remoteInventoryAllowance: TimeInterval = 90
+    /// How long a history import may stay pending before any Mac takes it over (the Mac that started it may be gone).
+    let historyImportTakeover: TimeInterval = 6 * 3600
+    /// How long this Mac holds back an importing app's first contacts before detecting them anyway.
+    let localImportGate: TimeInterval = 12 * 3600
+    /// The history imports running here (`CaptureEngine+HistoryImport`).
+    var historyImports: [AppID: Task<Void, Never>] = [:]
+    /// The wait before attempt `n + 1` of a failed history import: 15 s, doubling up to 10 minutes. Tests shorten it.
+    var historyImportRetryDelay: (Int) -> Duration = { attempt in .seconds(min(600, 15 * CaptureEngine.backoff(attempt))) }
 
     private var started = false
     private var jobs: [String: Task<Void, Never>] = [:]
@@ -334,8 +342,10 @@ final class CaptureEngine {
     /// they contact would look new.
     private func applyCatalog(_ apps: [MonitoredApp], now: Date = .now) async {
         let previous = Set(model.catalog.apps.map(\.id))
+        let wasImporting = Set(model.catalog.apps.filter(\.importingHistory).map(\.id))
         let removed = previous.subtracting(apps.map(\.id))
-        let added = catalogLoaded ? apps.filter { !previous.contains($0.id) && !$0.isArchived } : []
+        // An app whose history is still being imported waits for the import instead (`syncHistoryImports`).
+        let added = catalogLoaded ? apps.filter { !previous.contains($0.id) && !$0.isArchived && !$0.importingHistory } : []
         catalogLoaded = true
         var loads: [(AppID, Date)] = []
         for app in added {
@@ -349,7 +359,9 @@ final class CaptureEngine {
         if apps != model.catalog.apps { model.catalog.apps = apps }
         await pushApps()
         for (id, ready) in loads { scheduleInventoryLoad(for: id, at: ready, now: now) }
+        await syncHistoryImports(apps, wasImporting: wasImporting, now: now)
         for id in removed {
+            cancelHistoryImport(id)
             model.catalog.paused.remove(id)
             model.catalog.stats[id] = nil
             model.catalog.installs[id] = nil
@@ -843,10 +855,12 @@ final class CaptureEngine {
         guard databaseReady else { return }
         let generation = catalogGeneration
         if let apps = try? await database.apps(), generation == catalogGeneration, apps != model.catalog.apps { await applyCatalog(apps) }
+        // An import that stayed pending too long is taken over even when nothing else changed.
+        await syncHistoryImports(model.catalog.apps, wasImporting: [], now: .now)
     }
 
     /// Loads the inventory of an app another Mac added once its wait is over (see `applyCatalog`).
-    private func scheduleInventoryLoad(for appID: AppID, at date: Date, now: Date) {
+    func scheduleInventoryLoad(for appID: AppID, at date: Date, now: Date) {
         let delay = max(0, date.timeIntervalSince(now))
         debounce("added-app-inventory-\(appID.uuidString)", .seconds(delay)) { engine in
             do {

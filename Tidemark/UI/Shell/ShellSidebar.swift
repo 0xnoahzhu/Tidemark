@@ -219,7 +219,7 @@ private struct SidebarGlyph: View {
 }
 
 /// A monitored app: tile, name, "Not on this Mac" when absent on the selected Mac (the whole row dimmed, its path
-/// in the tooltip), and the 24 h NEW count.
+/// in the tooltip), and the 24 h NEW count, or a spinner while its past requests are imported.
 private struct SidebarAppRow: View {
     @Environment(AppModel.self) private var model
     var app: MonitoredApp
@@ -239,12 +239,16 @@ private struct SidebarAppRow: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            if newCount > 0 {
+            if app.importingHistory {
+                ProgressView()
+                    .controlSize(.mini)
+                    .accessibilityLabel(tr("Importing past requests", "Sidebar"))
+            } else if newCount > 0 {
                 CountBadge(count: newCount, style: .new)
             }
         }
         .opacity(absent ? 0.5 : 1)
-        .help(absent ? absentLongLabel(context: context) : "")
+        .help(absent ? absentLongLabel(context: context) : app.importingHistory ? tr("Importing past requests…", "Sidebar") : "")
     }
 
     private func absentShortLabel(context: DeviceID) -> String {
